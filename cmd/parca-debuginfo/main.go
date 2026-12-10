@@ -627,10 +627,9 @@ func getNoteHexString(sectionBytes []byte, name string, noteType uint32) (string
 
 	// Null terminated string
 	nameBytes := append([]byte(name), 0x0) //nolint:mnd
-	noteTypeBytes := make([]byte, 4)       //nolint:mnd
 
-	binary.LittleEndian.PutUint32(noteTypeBytes, noteType)
-	noteHeader := append(noteTypeBytes, nameBytes...) //nolint:gocritic,makezero
+	noteHeader := binary.LittleEndian.AppendUint32(make([]byte, 0, 4+len(nameBytes)), noteType) //nolint:mnd
+	noteHeader = append(noteHeader, nameBytes...)
 
 	// Try to find the note in the section
 	idx := bytes.Index(sectionBytes, noteHeader)
@@ -654,7 +653,8 @@ func getNoteHexString(sectionBytes []byte, name string, noteType uint32) (string
 	if idxDataEnd > uint64(len(sectionBytes)) || dataSize > 64 {
 		return "", false, fmt.Errorf(
 			"non-sensical note: %d start index: %d, %v end index %d, size %d, section size %d",
-			idx, idxDataStart, noteHeader, idxDataEnd, dataSize, len(sectionBytes))
+			idx, idxDataStart, noteHeader, idxDataEnd, dataSize, len(sectionBytes),
+		)
 	}
 	return hex.EncodeToString(sectionBytes[idxDataStart:idxDataEnd]), true, nil
 }
