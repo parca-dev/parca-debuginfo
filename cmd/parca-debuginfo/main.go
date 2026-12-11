@@ -231,7 +231,7 @@ func run(kongCtx *kong.Context, flags flags) error {
 				if flags.LogLevel == LogLevelDebug {
 					fmt.Fprintf(os.Stdout, "Performing a signed URL upload for %q with Build ID %q.", flags.Upload.Path, buildID)
 				}
-				err = uploadViaSignedURL(ctx, initiationResp.GetUploadInstructions().GetSignedUrl(), reader)
+				err = uploadViaSignedURL(ctx, initiationResp.GetUploadInstructions().GetSignedUrl(), reader, size)
 			case debuginfopb.UploadInstructions_UPLOAD_STRATEGY_UNSPECIFIED:
 				err = errors.New("no upload strategy specified")
 			default:
@@ -520,13 +520,34 @@ func customHeadersStreamInterceptor(headers map[string]string) grpc.StreamClient
 	}
 }
 
-func uploadViaSignedURL(ctx context.Context, url string, r io.Reader) error {
+// newSignedURLClient returns an HTTP client that only speaks HTTP/1.1.
+//
+// Over HTTP/2 a single upload can never have more data in flight than the
+// server's flow-control window, which GCS sets to 1MiB per stream and per
+// connection. That caps throughput at roughly 1MiB per round trip (~10MiB/s
+// at 100ms RTT) no matter how fast the link is. Over HTTP/1.1 only TCP
+// limits throughput.
+func newSignedURLClient() *http.Client {
+	t := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = dt.Clone()
+	}
+	t.ForceAttemptHTTP2 = false
+	// A non-nil, empty map disables HTTP/2.
+	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	return &http.Client{Transport: t}
+}
+
+func uploadViaSignedURL(ctx context.Context, url string, r io.Reader, size int64) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, r)
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
+	// net/http only infers the length for in-memory readers. Without this an
+	// *os.File body is sent with chunked transfer encoding.
+	req.ContentLength = size
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := newSignedURLClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("do upload request: %w", err)
 	}
@@ -606,10 +627,9 @@ func getNoteHexString(sectionBytes []byte, name string, noteType uint32) (string
 
 	// Null terminated string
 	nameBytes := append([]byte(name), 0x0) //nolint:mnd
-	noteTypeBytes := make([]byte, 4)       //nolint:mnd
 
-	binary.LittleEndian.PutUint32(noteTypeBytes, noteType)
-	noteHeader := append(noteTypeBytes, nameBytes...) //nolint:gocritic,makezero
+	noteHeader := binary.LittleEndian.AppendUint32(make([]byte, 0, 4+len(nameBytes)), noteType) //nolint:mnd
+	noteHeader = append(noteHeader, nameBytes...)
 
 	// Try to find the note in the section
 	idx := bytes.Index(sectionBytes, noteHeader)
@@ -633,7 +653,8 @@ func getNoteHexString(sectionBytes []byte, name string, noteType uint32) (string
 	if idxDataEnd > uint64(len(sectionBytes)) || dataSize > 64 {
 		return "", false, fmt.Errorf(
 			"non-sensical note: %d start index: %d, %v end index %d, size %d, section size %d",
-			idx, idxDataStart, noteHeader, idxDataEnd, dataSize, len(sectionBytes))
+			idx, idxDataStart, noteHeader, idxDataEnd, dataSize, len(sectionBytes),
+		)
 	}
 	return hex.EncodeToString(sectionBytes[idxDataStart:idxDataEnd]), true, nil
 }
