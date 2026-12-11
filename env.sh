@@ -20,9 +20,10 @@ EMBEDMD_VERSION='v2.0.0'
 go install "github.com/campoy/embedmd/v2@${EMBEDMD_VERSION}"
 
 # renovate: datasource=go depName=mvdan.cc/gofumpt
-GOFUMPT_VERSION='v0.3.1'
+GOFUMPT_VERSION='v0.12.0'
 go install "mvdan.cc/gofumpt@${GOFUMPT_VERSION}"
 
-# renovate: datasource=go depName=github.com/golangci/golangci-lint
-GOLANGCI_LINT_VERSION='v1.47.2'
-go install "github.com/golangci/golangci-lint/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
+# Keep in sync with the golangci-lint version in .github/workflows/build.yml.
+# renovate: datasource=go depName=github.com/golangci/golangci-lint/v2
+GOLANGCI_LINT_VERSION='v2.15.0'
+go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"

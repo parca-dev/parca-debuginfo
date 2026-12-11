@@ -38,10 +38,10 @@ jobs:
     if: ${{ needs.skip-check.outputs.should_skip != 'true' }}
     steps:
       - name: Check out the code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
           check-latest: true
@@ -64,3 +64,6 @@ jobs:
 
       - name: Lint
         uses: golangci/golangci-lint-action@v9
+        with:
+          # Keep in sync with env.sh.
+          version: v2.15.0
