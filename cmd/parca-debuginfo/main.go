@@ -231,7 +231,7 @@ func run(kongCtx *kong.Context, flags flags) error {
 				if flags.LogLevel == LogLevelDebug {
 					fmt.Fprintf(os.Stdout, "Performing a signed URL upload for %q with Build ID %q.", flags.Upload.Path, buildID)
 				}
-				err = uploadViaSignedURL(ctx, initiationResp.GetUploadInstructions().GetSignedUrl(), reader, size)
+				err = uploadViaSignedURL(ctx, newSignedURLClient(), initiationResp.GetUploadInstructions().GetSignedUrl(), reader, size)
 			case debuginfopb.UploadInstructions_UPLOAD_STRATEGY_UNSPECIFIED:
 				err = errors.New("no upload strategy specified")
 			default:
@@ -533,12 +533,19 @@ func newSignedURLClient() *http.Client {
 		t = dt.Clone()
 	}
 	t.ForceAttemptHTTP2 = false
-	// A non-nil, empty map disables HTTP/2.
+	// A non-nil, empty map stops the transport from speaking HTTP/2.
 	t.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	// The TLS config cloned from http.DefaultTransport still offers "h2" in
+	// ALPN. A server that accepts it expects HTTP/2 and drops the HTTP/1.1
+	// request sent on that connection, so offer only HTTP/1.1.
+	if t.TLSClientConfig == nil {
+		t.TLSClientConfig = &tls.Config{}
+	}
+	t.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	return &http.Client{Transport: t}
 }
 
-func uploadViaSignedURL(ctx context.Context, url string, r io.Reader, size int64) error {
+func uploadViaSignedURL(ctx context.Context, client *http.Client, url string, r io.Reader, size int64) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, r)
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
@@ -547,7 +554,7 @@ func uploadViaSignedURL(ctx context.Context, url string, r io.Reader, size int64
 	// *os.File body is sent with chunked transfer encoding.
 	req.ContentLength = size
 
-	resp, err := newSignedURLClient().Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("do upload request: %w", err)
 	}
